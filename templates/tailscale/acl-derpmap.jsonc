@@ -1,0 +1,29 @@
+// 复制到 Tailscale Admin Console -> Access Controls
+// 注意：自定义 RegionID 必须在 900-999 范围内
+{
+  "derpMap": {
+    // false = 优先测速使用自建国内节点，同时保留官方节点作灾备
+    // true  = 强制所有流量仅允许走自建节点（验证完全稳定后再考虑开启）
+    "OmitDefaultRegions": false,
+    "Regions": {
+      "901": {
+        "RegionID": 901,
+        "RegionCode": "cn-home",
+        "RegionName": "China Private DERP",
+        "Nodes": [
+          {
+            "Name": "901a",
+            "RegionID": 901,
+            "HostName": "derp.local",
+            // 替换为你的国内 VPS 公网 IPv4
+            "IPv4": "1.2.3.4",
+            "DERPPort": 28443,
+            "STUNPort": 3478,
+            // 替换为自签证书的 SHA-256 指纹；若使用公网可信证书（如 Let's Encrypt）则删除此字段
+            "CertName": "sha256-raw:REPLACE_WITH_YOUR_CERT_SHA256"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+# 国内 VPS 自建 Tailscale 私有 DERP 中继节点参考配置
+# 使用前请先在 VPS 宿主机安装并启动 tailscaled，并按 docs/04-tailscale-derp-guide.md 生成 ./certs 下的自签证书。
+
+services:
+  derper:
+    image: fredliang/derper:latest
+    container_name: tailscale-derper
+    restart: unless-stopped
+    ports:
+      # 避开未备案 80/443，映射到高位 TCP 端口（同步在云安全组放行）
+      - "28443:28443"
+      # STUN UDP 端口（同步在云安全组放行）
+      - "3478:3478/udp"
+    environment:
+      # 与生成自签证书时的 CN/SAN 一致
+      - DERP_DOMAIN=derp.local
+      - DERP_CERT_MODE=manual
+      - DERP_CERT_DIR=/app/certs
+      - DERP_ADDR=:28443
+      - DERP_STUN=true
+      - DERP_STUN_PORT=3478
+      # 禁用明文 HTTP 端口
+      - DERP_HTTP_PORT=-1
+      # 关键防白嫖开关：仅允许属于你个人 Tailnet 的节点使用此中继
+      - DERP_VERIFY_CLIENTS=true
+    volumes:
+      - ./certs:/app/certs:ro
+      # 只读挂载宿主机 tailscaled socket 用于客户端鉴权
+      - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock:ro
