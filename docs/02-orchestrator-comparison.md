@@ -40,8 +40,9 @@
    * 同一台宿主机支持同时配 `LAN + Tailscale + SSH` 多路由，在家自动走局域网满速，出门自动切 Tailscale，不中断后台任务。
 5. **纯编码视角 + 前后端严格边界**
    * Server 独占进程、终端、Git 与持久化状态；Windows 桌面端、Web 和手机 App 都是薄控制面，刷新、重启或换设备不会打断后台干活的 Agent。
-6. **轻定制阻力极低**
-   * 干净的 TypeScript Monorepo（`apps/web` 为 React + Vite，`apps/desktop` 为 Electron，`apps/mobile` 为 Expo，`apps/server` 为 Node.js），支持独立热加载自定义前端连后端调试。
+6. **Web / 桌面端轻定制阻力极低（移动端相对高）**
+   * 干净的 TypeScript Monorepo（`apps/web` 为 React + Vite，`apps/desktop` 为 Electron，`apps/mobile` 为 Expo，`apps/server` 为 Node.js）；
+   * 桌面端（Windows / macOS / Linux）原生内置 **View → Use Custom Frontend...**，可以直接挂载本地修改编译后的 `apps/web`（或 Vite 开发服务）而不必重新打包签名 Electron；但 `apps/mobile` 为独立的 React Native/Expo 工程，自定义重签发布成本较高。
 
 ### 必须提前知道的 4 个局限与避坑点
 

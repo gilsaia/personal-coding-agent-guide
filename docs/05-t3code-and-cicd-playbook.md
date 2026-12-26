@@ -13,27 +13,48 @@
 
 ### 1. Mac mini 24×7 常驻防休眠设置
 ```bash
-# 关闭系统睡眠与硬盘休眠，断电来电自动重启
-sudo pmset -a sleep 0 disablesleep 1 disksleep 0 autorestart 1
+# 关闭系统睡眠与硬盘休眠，开启断电来电自动重启与网络唤醒
+sudo pmset -a sleep 0 disksleep 0 autorestart 1 womp 1
+
+# 可选：若需要彻底全局禁止休眠（注意：重启后仍生效且菜单栏“睡眠”会失效，恢复需执行 sudo pmset -a disablesleep 0）
+# sudo pmset -a disablesleep 1
 ```
 *(并在系统设置 → 软件更新中关闭“自动安装 macOS 更新”，避免夜间无预警重启。)*
 
-### 2. 开启 Tailscale HTTPS Certificates
-登录 [Tailscale Admin Console → DNS](https://login.tailscale.com/admin/dns)，开启 **MagicDNS** 和 **HTTPS Certificates**，确保你的 Mac mini 获得 `*.ts.net` 自动 TLS 证书。
+> **重启自恢复提醒**：`t3 service install` 默认注册为用户级 `LaunchAgent`（`~/Library/LaunchAgents/`），若 Mac mini 断电重启停在登录界面或 FileVault 解锁界面，在人工登录桌面之前用户级服务不会自动拉起。请结合家庭物理安全环境权衡：保持手动登录（安全优先）或配置自动登录+自动锁屏（可用性优先）。
 
-### 3. 安装并启动 T3 Code（纯 Tailscale 模式）
-确保 Mac mini 已安装 Node.js 20+ 与 `git`，然后按 T3 Code 官方文档安装 CLI 与桌面/服务组件，禁用遥测并仅通过 Tailscale 暴露：
+### 2. 安装 Tailscale 并开启 HTTPS Certificates
+* **macOS 避坑**：做常驻 Hub 时**不要安装 Mac App Store 版 Tailscale**（受应用沙箱限制且默认无 CLI `PATH`，会导致 `tailscale serve` / `t3 up --tailscale` 异常）。推荐安装 **Homebrew 开源版**（`brew install tailscale && brew services start tailscale`）或 **官网 Standalone 独立安装包**（若用 Standalone App，需把 `/Applications/Tailscale.app/Contents/MacOS/Tailscale` 软链到 `PATH`）。
+* 登录 [Tailscale Admin Console → DNS](https://login.tailscale.com/admin/dns)，开启 **MagicDNS** 和 **HTTPS Certificates**，确保你的 Mac mini 获得 `*.ts.net` 自动 TLS 证书。
+
+### 3. 安装并常驻启动 T3 Code（纯 Tailscale 模式）
+确保 Mac mini 已安装 Node.js 20+（如 `brew install node`）与 `git`，然后安装 `t3` CLI、禁用遥测并注册为常驻后台服务：
 
 ```bash
-# 禁用遥测
+# 安装官方 T3 Code CLI（默认安装至 ~/.local/bin/t3，请确保 ~/.local/bin 在 PATH 中）
+curl -fsSL https://t3.codes/install.sh | sh
+
+# 将禁用遥测持久化写入 shell profile（注意：仅临时 export 对 launchd/systemd 后台服务不生效）
+cat <<'EOF' >> ~/.zprofile
 export T3CODE_TELEMETRY_ENABLED=false
+export DO_NOT_TRACK=1
+EOF
+source ~/.zprofile
 
-# 如提示权限不足，先授权当前用户操作 tailscale
-sudo tailscale set --operator=$USER
+# 仅 Linux 宿主机需要授权非 root 用户操作 tailscale（macOS 依赖 admin 用户组，无需执行此行）
+# sudo tailscale set --operator=$USER
 
-# 仅对你的 Tailnet 内网启动服务并生成一次性配对二维码
-t3 up --tailscale
+# 注册为后台常驻服务（macOS 自动创建 launchd LaunchAgent，Linux 创建 systemd 用户服务）
+t3 service install
+t3 service start
+
+# 通过 Tailscale Serve 暴露内网 HTTPS 并生成一次性配对二维码（也可前台调试用 t3 up --tailscale）
+t3 pair --tailscale
 ```
+
+> **关键避坑（防脑裂冲突）**：
+> 1. **不要在 Mac mini Hub 上同时运行 `t3 service` 守护进程和 T3 Code Electron 桌面 App**，两者共用 `~/.t3` 与默认端口（`3773`）容易造成端口冲突或数据库锁争抢；Hub 机只跑 `t3 service`，日常操作全部从 Windows / 手机 / Web 接入。
+> 2. 若想确保 `launchd` 服务进程本身也严格关闭遥测，可在 `~/Library/LaunchAgents/` 下生成的 T3 plist 的 `EnvironmentVariables` 中显式补充 `T3CODE_TELEMETRY_ENABLED=false` 与 `DO_NOT_TRACK=1` 后执行 `t3 service restart`。
 
 ### 4. 安全基线加固（装好后必做）
 * **切换为人工审批模式**：在设置中将默认执行权限从 `Full Access` 切换为 **Supervised**，高危 Shell 命令与敏感修改必须经人工确认。
@@ -60,13 +81,13 @@ sudo chown -R agentdev:agentdev /srv/agent-workspaces
 ```
 
 ### 2. 在后端开发机安装并登录所需 Harness
-切换到 `agentdev` 用户，安装你日常使用的 CLI 工具并完成登录认证：
-* **Google Antigravity**：安装 `agy` CLI 并登录（确保 `agy acp` 可正常运行）；
+切换到 `agentdev` 用户，安装你日常使用的 CLI 工具并完成登录认证（注意将安装路径写入登录 shell 的 `PATH`，保证非交互 SSH 可直接调用）：
+* **Google Antigravity**：运行 `curl -fsSL https://antigravity.google/cli/install.sh | bash` 安装独立 `agy` CLI（默认落 `~/.local/bin/agy`，桌面 App 不自带该 CLI）并登录，确认 `agy acp --help` 正常；
 * **OpenAI Codex CLI**：安装 `codex` 并完成认证；
 * **Claude Code / OpenCode**：按需安装。
 
 ### 3. 在 T3 Code 中通过 Remote SSH 挂接开发机
-1. 确保 Mac mini Hub 可以通过 SSH 免密登录 `agentdev@<linux-dev-tailscale-ip>`；
+1. 在 Mac mini Hub 上**单独生成一把专用 SSH 密钥**（如 `~/.ssh/id_ed25519_agent_hub`，不要复用你的 GitHub 个人主私钥），配置免密登录 `agentdev@<linux-dev-tailscale-ip>`；
 2. 打开 T3 Code：`Settings → Environments → Add environment → SSH`，填入 `agentdev@<linux-dev-tailscale-ip>`；
 3. T3 Code 会自动在远端拉起轻量服务。**代码、Git 仓库、CLI 登录凭证全部留在后端开发机本地**，不跨机拷贝密钥；
 4. 把本仓库 [`templates/agent-skill/dev-test-pr-sop.md`](../templates/agent-skill/dev-test-pr-sop.md) 放入各项目的 `AGENTS.md` / Skills 目录，统一约束 Antigravity 与 Codex 的开发、自测与汇报格式。
@@ -112,7 +133,7 @@ cd /opt/prod-apps/my-app
 ```
 
 放入：
-* [`templates/docker-prod/docker-compose.yml`](../templates/docker-prod/docker-compose.yml)
+* [`templates/docker-prod/docker-compose.yml`](../templates/docker-prod/docker-compose.yml)（注意根据业务镜像内实际存在的工具调整 `healthcheck` 命令，`slim`/`distroless` 镜像通常不自带 `wget`）
 * [`templates/docker-prod/deploy.sh`](../templates/docker-prod/deploy.sh)（执行 `chmod +x deploy.sh`）
 * 正式机专属 `.env`（`chmod 600 .env`，包含正式 DB 密码与业务密钥）
 

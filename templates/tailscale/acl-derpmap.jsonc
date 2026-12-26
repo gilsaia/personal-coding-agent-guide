@@ -14,7 +14,8 @@
           {
             "Name": "901a",
             "RegionID": 901,
-            "HostName": "derp.local",
+            // 纯 IP 自签模式直接填 VPS 公网 IPv4（避免使用 .local 触发 macOS/iOS mDNS 解析干扰）
+            "HostName": "1.2.3.4",
             // 替换为你的国内 VPS 公网 IPv4
             "IPv4": "1.2.3.4",
             "DERPPort": 28443,

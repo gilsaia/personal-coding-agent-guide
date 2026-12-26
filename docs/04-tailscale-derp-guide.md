@@ -39,33 +39,38 @@ sudo tailscale up
 *(确保 `sudo tailscale status` 正常在线，并且 `/var/run/tailscale/tailscaled.sock` 存在。)*
 
 ### 步骤 2：生成自签证书（免备案 IP 模式）
-假设你的 VPS 公网 IP 为 `1.2.3.4`，这里使用 `derp.local` 作为自定义域名标识（不走公网 DNS，客户端通过 `IPv4` + `CertName` 指纹校验）：
+假设你的 VPS 公网 IP 为 `1.2.3.4`，这里直接使用公网 IP 作为 `DERP_DOMAIN` / `HostName`（不走公网 DNS，客户端通过 `IPv4` + `CertName` 指纹校验；**避免使用 `.local` 后缀**，防止 macOS/iOS 触发 mDNS 解析干扰）：
 
 ```bash
+export VPS_IP="1.2.3.4"
 mkdir -p ~/derper/certs
 cd ~/derper
 
 openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
-  -keyout certs/derp.local.key \
-  -out certs/derp.local.crt \
-  -subj "/CN=derp.local" \
-  -addext "subjectAltName=DNS:derp.local,IP:1.2.3.4"
+  -keyout "certs/${VPS_IP}.key" \
+  -out "certs/${VPS_IP}.crt" \
+  -subj "/CN=${VPS_IP}" \
+  -addext "subjectAltName=IP:${VPS_IP}"
 ```
 
 计算该证书的 `sha256-raw` 指纹（供 Tailscale ACL 的 `CertName` 使用）：
 ```bash
-openssl x509 -in certs/derp.local.crt -outform DER | sha256sum | awk '{print "sha256-raw:" $1}'
+openssl x509 -in "certs/${VPS_IP}.crt" -outform DER | sha256sum | awk '{print "sha256-raw:" $1}'
 ```
 记下输出的 `sha256-raw:xxxxxxxxxxxxxxxx...`。
 
 ### 步骤 3：使用模板启动容器
-复制本仓库的 [`templates/derp/docker-compose.yml`](../templates/derp/docker-compose.yml) 到 `~/derper/docker-compose.yml`，按你的端口修改后启动：
+复制本仓库的 [`templates/derp/docker-compose.yml`](../templates/derp/docker-compose.yml) 到 `~/derper/docker-compose.yml`，将 `DERP_DOMAIN` 改为你的 VPS 公网 IP 并按需调整端口后启动：
 
 ```bash
 docker compose up -d
 docker compose logs -f
 ```
 看到正常监听端口且无 socket 连接报错即部署成功。
+
+> **排障提示**：
+> 1. 如果日志报 `tailscaled` 版本不匹配或校验失败，请同时更新 VPS 宿主机 `tailscale` 与容器镜像（`docker compose pull && docker compose up -d`）；
+> 2. 极少数 Linux 内核/SELinux 环境对只读挂载（`:ro`）的 Unix socket 会拒绝 `connect()`，如遇权限报错可去掉 `tailscaled.sock` 卷末尾的 `:ro`。
 
 ---
 
@@ -87,7 +92,7 @@ docker compose logs -f
           {
             "Name": "901a",
             "RegionID": 901,
-            "HostName": "derp.local",
+            "HostName": "1.2.3.4",
             "IPv4": "1.2.3.4",
             "DERPPort": 28443,
             "STUNPort": 3478,
