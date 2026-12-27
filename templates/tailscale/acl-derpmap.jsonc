@@ -1,6 +1,49 @@
 // 复制到 Tailscale Admin Console -> Access Controls
-// 注意：自定义 RegionID 必须在 900-999 范围内
+// 建议同时配置零信任 Tag 隔离 + 自定义私有 DERP（RegionID 必须在 900-999 范围内）
 {
+  "tagOwners": {
+    "tag:derp":    ["autogroup:admin"],
+    "tag:subnet":  ["autogroup:admin"],
+    "tag:dev":     ["autogroup:admin"],
+    "tag:prod":    ["autogroup:admin"],
+    "tag:mac-hub": ["autogroup:admin"]
+  },
+
+  "autoApprovers": {
+    "routes": {
+      // 如有内网 Subnet 广播节点，替换为你的家庭内网网段，防止打 tag:subnet 后路由失活
+      "10.0.0.0/16": ["tag:subnet"]
+    }
+  },
+
+  "grants": [
+    {
+      // 仅本人操作端（不打 Tag，匹配 autogroup:member）可主动访问各服务器与内网子网；
+      // 服务器 Tag 不放入 src，默认零主动出站（Tailscale 有状态防火墙会自动放行回包）
+      "src": ["autogroup:member"],
+      "dst": [
+        "autogroup:self",
+        "tag:mac-hub",
+        "tag:dev",
+        "tag:prod",
+        "tag:subnet",
+        "tag:derp",
+        "10.0.0.0/16"
+      ],
+      "ip": ["*"]
+    }
+  ],
+
+  "ssh": [
+    {
+      // 对生产机/开发机启用 Tailscale SSH check 模式（强制本人实时二次认证，防止后台静默登录）
+      "action": "check",
+      "src":    ["autogroup:member"],
+      "dst":    ["autogroup:self", "tag:dev", "tag:prod"],
+      "users":  ["autogroup:nonroot", "root"]
+    }
+  ],
+
   "derpMap": {
     // false = 优先测速使用自建国内节点，同时保留官方节点作灾备
     // true  = 强制所有流量仅允许走自建节点（验证完全稳定后再考虑开启）

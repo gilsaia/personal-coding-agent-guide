@@ -24,7 +24,15 @@ sudo pmset -a sleep 0 disksleep 0 autorestart 1 womp 1
 > **重启自恢复提醒**：`t3 service install` 默认注册为用户级 `LaunchAgent`（`~/Library/LaunchAgents/`），若 Mac mini 断电重启停在登录界面或 FileVault 解锁界面，在人工登录桌面之前用户级服务不会自动拉起。请结合家庭物理安全环境权衡：保持手动登录（安全优先）或配置自动登录+自动锁屏（可用性优先）。
 
 ### 2. 安装 Tailscale 并开启 HTTPS Certificates
-* **macOS 避坑**：做常驻 Hub 时**不要安装 Mac App Store 版 Tailscale**（受应用沙箱限制且默认无 CLI `PATH`，会导致 `tailscale serve` / `t3 up --tailscale` 异常）。推荐安装 **Homebrew 开源版**（`brew install tailscale && brew services start tailscale`）或 **官网 Standalone 独立安装包**（若用 Standalone App，需把 `/Applications/Tailscale.app/Contents/MacOS/Tailscale` 软链到 `PATH`）。
+* **macOS 避坑**：做无显示器（Headless）常驻主机时**不要安装 Mac App Store 版 Tailscale**（受应用沙箱限制且默认无 CLI `PATH`，会导致 `tailscale serve` / `t3 pair --tailscale` 异常）。推荐安装 **Homebrew 开源版**：
+  ```bash
+  brew install tailscale
+  # 以系统级 LaunchDaemon 启动（断电重启后无需登录桌面即可自动连网）
+  sudo brew services start tailscale
+  sudo tailscale up
+  # 开源 tailscaled 以 root 运行，授权当前用户免 sudo 操作 tailscale serve
+  sudo tailscale set --operator=$USER
+  ```
 * 登录 [Tailscale Admin Console → DNS](https://login.tailscale.com/admin/dns)，开启 **MagicDNS** 和 **HTTPS Certificates**，确保你的 Mac mini 获得 `*.ts.net` 自动 TLS 证书。
 
 ### 3. 安装并常驻启动 T3 Code（纯 Tailscale 模式）
@@ -41,9 +49,6 @@ export DO_NOT_TRACK=1
 EOF
 source ~/.zprofile
 
-# 仅 Linux 宿主机需要授权非 root 用户操作 tailscale（macOS 依赖 admin 用户组，无需执行此行）
-# sudo tailscale set --operator=$USER
-
 # 注册为后台常驻服务（macOS 自动创建 launchd LaunchAgent，Linux 创建 systemd 用户服务）
 t3 service install
 t3 service start
@@ -52,9 +57,10 @@ t3 service start
 t3 pair --tailscale
 ```
 
-> **关键避坑（防脑裂冲突）**：
-> 1. **不要在 Mac mini Hub 上同时运行 `t3 service` 守护进程和 T3 Code Electron 桌面 App**，两者共用 `~/.t3` 与默认端口（`3773`）容易造成端口冲突或数据库锁争抢；Hub 机只跑 `t3 service`，日常操作全部从 Windows / 手机 / Web 接入。
-> 2. 若想确保 `launchd` 服务进程本身也严格关闭遥测，可在 `~/Library/LaunchAgents/` 下生成的 T3 plist 的 `EnvironmentVariables` 中显式补充 `T3CODE_TELEMETRY_ENABLED=false` 与 `DO_NOT_TRACK=1` 后执行 `t3 service restart`。
+> **重要权限与避坑提示**：
+> 1. **T3 Code 的进程权限真相**：`t3 service` 及其拉起的 Agent 会完整继承当前操作系统用户的读写权限（macOS TCC 弹窗只拦桌面/文稿/下载等目录，**不拦** `~/.ssh`、`~/.aws` 等隐藏配置目录）。因此若将 Mac mini 作为**受控运维助手台**（协助管理生产 Docker），应做到：**不在这里跑陌生第三方代码仓库 + 锁死 `Supervised` 模式 + 清理闲置云端 AK + 不存无密码生产机 root 私钥（改用 Komodo 受限 API 与 Tailscale SSH `check` 模式）**；若不想让 Agent 接触个人主目录，则另建无管理员权限的独立账号或只把 T3 装在隔离的 Linux 开发机 VM 上。
+> 2. **防脑裂冲突**：**不要在 Mac mini 上同时运行 `t3 service` 守护进程和 T3 Code Electron 桌面 App**，两者共用 `~/.t3` 与默认端口（`3773`）容易造成端口冲突或数据库锁争抢；日常操作直接从 Windows / 手机 / Web 接入。
+> 3. 若想确保 `launchd` 服务进程本身也严格关闭遥测，可在 `~/Library/LaunchAgents/` 下生成的 T3 plist 的 `EnvironmentVariables` 中显式补充 `T3CODE_TELEMETRY_ENABLED=false` 与 `DO_NOT_TRACK=1` 后执行 `t3 service restart`。
 
 ### 4. 安全基线加固（装好后必做）
 * **切换为人工审批模式**：在设置中将默认执行权限从 `Full Access` 切换为 **Supervised**，高危 Shell 命令与敏感修改必须经人工确认。
@@ -86,11 +92,20 @@ sudo chown -R agentdev:agentdev /srv/agent-workspaces
 * **OpenAI Codex CLI**：安装 `codex` 并完成认证；
 * **Claude Code / OpenCode**：按需安装。
 
-### 3. 在 T3 Code 中通过 Remote SSH 挂接开发机
-1. 在 Mac mini Hub 上**单独生成一把专用 SSH 密钥**（如 `~/.ssh/id_ed25519_agent_hub`，不要复用你的 GitHub 个人主私钥），配置免密登录 `agentdev@<linux-dev-tailscale-ip>`；
-2. 打开 T3 Code：`Settings → Environments → Add environment → SSH`，填入 `agentdev@<linux-dev-tailscale-ip>`；
-3. T3 Code 会自动在远端拉起轻量服务。**代码、Git 仓库、CLI 登录凭证全部留在后端开发机本地**，不跨机拷贝密钥；
-4. 把本仓库 [`templates/agent-skill/dev-test-pr-sop.md`](../templates/agent-skill/dev-test-pr-sop.md) 放入各项目的 `AGENTS.md` / Skills 目录，统一约束 Antigravity 与 Codex 的开发、自测与汇报格式。
+### 3. 在 T3 Code 中接入多台后端开发机（两种模式对比）
+T3 Code 严格遵守 **Host Ownership（就地执行）**——代码与 Agent 登录态永远留在各自开发机本地，接入有两种方式：
+* **方式 A（推荐，支持手机直连）**：在后端 Linux 开发机上以 `agentdev` 身份直接安装并运行 `t3 service install` + `t3 pair --tailscale`（开发机 Tailscale 启动时挂 `tag:dev` 且**严禁加 `--accept-routes`**）。Windows 桌面端与手机 App 直接在 `Environments` 中同时添加 Mac mini 和 Linux 开发机，手机出门不依赖 Mac mini 转发即可直连开发机。
+* **方式 B（仅限桌面端 Remote SSH）**：在 Mac mini / Windows 上**单独生成一把专用 SSH 密钥**（如 `~/.ssh/id_ed25519_agent_hub`，不要复用个人 GitHub 主私钥），在桌面端 `Settings → Connections/Environments → Add environment → SSH` 填入 `agentdev@<linux-dev-tailscale-ip>`；注意 Remote SSH 隧道绑定在当前打开的桌面端进程上。
+* 将本仓库 [`templates/agent-skill/dev-test-pr-sop.md`](../templates/agent-skill/dev-test-pr-sop.md) 放入各项目的 `AGENTS.md` / Skills 目录，统一约束 Antigravity 与 Codex 的开发、自测与汇报格式。
+
+### 4. 同物理机（PVE）多 VM 场景的防火墙隔离（兼容旁路由透明代理）
+如果开发机 VM、正式部署机 VM 与 Tailscale 广播节点运行在同一台 PVE 宿主机的同一网段，必须补上 PVE 防火墙（**若存在旁路由透明代理/定制 DNS，切忌修改开发机 DNS 或一刀切 `DROP` 整个私网段**）：
+1. **PVE 宿主机防火墙（先加放行再开总开关防锁死）**：
+   * 规则 1（置顶）：`in / DROP / 源 <开发机IP>`
+   * 规则 2（保底）：`in / ACCEPT / 源 <家庭管理网段> / tcp / 8006,22`
+   * 再在 **数据中心 → 防火墙 → 选项** 中启用防火墙总开关。
+2. **正式部署机 VM**：网卡勾选防火墙，保持输入/输出策略 `ACCEPT`（零副作用），添加置顶规则 **`in / DROP / 源 <开发机IP>`**；同时在大改动前为生产 VM 打 **PVE 3 秒快照** 并配置定时备份。
+3. **开发机 VM（可选加厚）**：网卡勾选防火墙，添加精准 `out / DROP` 目标 `<部署机IP>`、`<PVE宿主机IP>`、`<主路由管理口IP>`，**完全放过旁路由透明代理与 DNS**。
 
 ---
 
@@ -122,9 +137,24 @@ sudo chown -R agentdev:agentdev /srv/agent-workspaces
 
 ---
 
-## 阶段 D：本地 Linux 正式机安全部署（零入站端口 + 自动回滚）
+## 阶段 D：本地 Linux 正式机安全部署（两套方案按需选一）
 
-### 1. 正式机目录与凭证隔离
+### 方案 1（更省心、零 Runner/零手写脚本）：`Komodo v2.4.0+` 全自动托管
+适合硬件资源宽裕（内存 ≥ 4GB）、希望像现代化总控台一样统一管理容器日志、资源监控告警、版本审计并**自动拉取 GHCR 新镜像上线**的场景（也可选择更轻量的单容器面板 **`Dockge`** 配合手动/脚本更新；相比之下 Portainer CE 会将外部 Compose 标为只读且阉割 GitOps）：
+
+1. **在正式机部署 `Komodo v2.4.0+`**（MongoDB 或 FerretDB compose 模板）：
+   * **安全锁死**：Core（`9120`）与 Periphery（`8120`）同跑在正式机时，**绝不把 Periphery `8120` 端口映射到宿主机网卡**，仅由 Core 通过 Docker 内部网络经 Ed25519 PKI 认证直连；Web UI `9120` 仅限内网/Tailscale 本人访问。
+   * 在 Komodo 中配置只读 `read:packages` 的 `ghcr.io` 凭证。
+2. **省去 Self-Hosted Runner 与 `deploy.sh`**：
+   * GitHub Actions 仅需执行 `build-and-push` Job，将成品镜像推至 `ghcr.io/<owner>/<repo>:latest` 与 `sha-<commit>`；
+   * 在 Komodo UI 为每个项目建一次 Stack（指向仓库内的 `docker-compose.prod.yml`、填入正式机 `.env`、开启 **`auto_update = true`** 定时轮询 GHCR digest）。此后每次手动 Merge PR，云端打包完成、Komodo 纯出站自动拉取滚动更新，零公网入站端口；需要回滚时直接在 UI 切换历史 `sha-<commit>` Tag。
+3. **如正式机需由受控运维台协助排障**：在正式机运行 `sudo tailscale up --hostname=linux-prod --advertise-tags=tag:prod --ssh`（**严禁 `--accept-routes`**），配合 ACL 的 `action: "check"` 实现每次 SSH 本人实时二次认证，并给 AI 仅签发受限 Komodo API Key。
+
+---
+
+### 方案 2（极简无数据库依赖）：私有 Self-Hosted Runner + 固定 `deploy.sh`
+
+#### 1. 正式机目录与凭证隔离
 在本地正式 Docker 宿主机上为每个项目创建固定目录（正式 `.env` 永远只存在于这里，不进 Git、不放开发机）：
 
 ```bash
@@ -137,16 +167,15 @@ cd /opt/prod-apps/my-app
 * [`templates/docker-prod/deploy.sh`](../templates/docker-prod/deploy.sh)（执行 `chmod +x deploy.sh`）
 * 正式机专属 `.env`（`chmod 600 .env`，包含正式 DB 密码与业务密钥）
 
-### 2. 登录私有 GHCR（使用只读 `read:packages` Token）
+#### 2. 登录私有 GHCR（使用只读 `read:packages` Token）
 ```bash
 echo "<YOUR_GHCR_READ_ONLY_PAT>" | docker login ghcr.io -u <YOUR_GITHUB_USERNAME> --password-stdin
 ```
 
-### 3. 安装仅监听私有仓库的 GitHub Actions Self-Hosted Runner
+#### 3. 安装仅监听私有仓库的 GitHub Actions Self-Hosted Runner
 在 GitHub 个人仓库的 `Settings → Actions → Runners → New self-hosted runner` 按官方提示安装，并打上标签 `home-prod-docker`：
 * 该 Runner **只走纯出站 HTTPS** 连 GitHub，家用路由器无需开放任何端口；
-* **严禁将此 Runner 注册到任何 Public 仓库**（只允许绑定你本人独占的 Private 仓库）；
-* 也可以将 Runner 替换为 **`Komodo v2.4.0+`**（只监听 Tailscale 内网、防火墙锁死 Periphery `8120` 端口、手动或定时从 GHCR 拉取镜像），可视化查看容器日志与一键回滚。
+* **严禁将此 Runner 注册到任何 Public 仓库**（只允许绑定你本人独占的 Private 仓库）。
 
 ---
 

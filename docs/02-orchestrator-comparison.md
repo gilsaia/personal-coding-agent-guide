@@ -40,9 +40,12 @@
    * 同一台宿主机支持同时配 `LAN + Tailscale + SSH` 多路由，在家自动走局域网满速，出门自动切 Tailscale，不中断后台任务。
 5. **纯编码视角 + 前后端严格边界**
    * Server 独占进程、终端、Git 与持久化状态；Windows 桌面端、Web 和手机 App 都是薄控制面，刷新、重启或换设备不会打断后台干活的 Agent。
-6. **Web / 桌面端轻定制阻力极低（移动端相对高）**
-   * 干净的 TypeScript Monorepo（`apps/web` 为 React + Vite，`apps/desktop` 为 Electron，`apps/mobile` 为 Expo，`apps/server` 为 Node.js）；
-   * 桌面端（Windows / macOS / Linux）原生内置 **View → Use Custom Frontend...**，可以直接挂载本地修改编译后的 `apps/web`（或 Vite 开发服务）而不必重新打包签名 Electron；但 `apps/mobile` 为独立的 React Native/Expo 工程，自定义重签发布成本较高。
+6. **Web / Windows 桌面端轻定制阻力极低（移动端相对高）**
+   * 干净的 TypeScript Monorepo，各端自定义难度差异明显：
+     * **`apps/web`（React + Vite + TS）**：**极低**，所有核心界面（看板、Diff、审批卡片、快捷操作）都在这里；
+     * **`apps/desktop`（Electron + TS，含 Windows 端）**：**改 UI 极低 / 改原生壳中等**——官方桌面端内置 **View → Use Custom Frontend...**（Windows 按 `Alt` 调出菜单），可直接指向你改过的本地 Vite 服务或编译好的 `dist` 目录，**完全不必重新打包签名 Windows `.exe` 安装包，也不用动后端 `apps/server`**；仅需魔改系统托盘/全局快捷键/内置预览浏览器主进程时才需重编 Electron；
+     * **`apps/server`（Node.js + TS）**：**中等（尽量少动）**，通过 `packages/contracts` 与前端解耦，日常研发流定制尽量放在 Skills / `AGENTS.md` / MCP；
+     * **`apps/mobile`（React Native / Expo）**：**高**，与 `apps/web` 不共享 DOM，改源码后 iOS 需开发者账号/重签发布；务实做法是手机日常审批用官方 App，自定义界面走手机浏览器/PWA 访问。
 
 ### 必须提前知道的 4 个局限与避坑点
 

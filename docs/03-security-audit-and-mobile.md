@@ -59,17 +59,23 @@
 
 ---
 
-## 四、守住本地 Docker 正式环境的 5 条安全铁律
+## 四、守住本地 Docker 正式环境的 6 条安全铁律
 
 整条链路的安全性不能赌“某个软件零漏洞”，必须做到**哪怕 AI 发疯、中了 Prompt Injection、或者编排器前端被攻破，也绝对打不穿正式环境**：
 
-1. **物理 / VM 硬隔离**：开发测试机与本地 Docker 正式机分离，开发机上**绝不存放正式机 SSH 私钥、正式数据库密码或正式 `.env`**。
-2. **开发机最小权限**：后端开发机专门建立**无 `sudo` 权限的 `agent` 用户**运行 Antigravity / Codex，仅授予项目目录读写权，编排器强制开启 **Supervised 人工审批模式**。
-3. **严禁直接给 Agent 正式环境的 `docker.sock`**：挂载 `docker.sock` 等价于交出宿主机 root 权限。
-4. **GitHub 受保护 `main` 分支是唯一发布防火墙**：
+1. **开发与运维职责分离（PVE 多 VM 同网段必做防火墙隔离）**：
+   * 写代码/装依赖的开发机 VM 与正式部署机 VM 必须分离，开发机**绝不存放正式机 SSH 私钥、正式数据库密码或正式 `.env`**；
+   * **同物理机（PVE）多 VM 避坑**：如果开发机、部署机、Tailscale 广播节点在 PVE 的同一个局域网网桥上，**仅靠 Tailscale ACL 拦不住二层横向访问**！必须开启 PVE 宿主机级防火墙（先加管理口保底放行规则防锁死），在部署机 VM 上加置顶 **`IN DROP <开发机IP>`**，在 PVE 宿主机加置顶 **`IN DROP <开发机IP>`**；
+   * **旁路由透明代理/定制 DNS 避坑**：若内网出口存在旁路由透明代理（Fake-IP/分流 DNS），**切勿改掉开发机 DNS 或一刀切 `DROP` 整个私网段**，应只对部署机、PVE 管理口、主路由管理口等敏感 IP 做精准点名 `DROP`，完全放过旁路由网关。
+2. **Tailscale 必须从全通 `* -> *` 升级为 Tag 零信任 ACL**：
+   * 个人操作端（Windows / 手机 / iPad）不打 Tag（保持 `autogroup:member`），服务器/基础设施全部打 Tag（`tag:derp`、`tag:subnet`、`tag:dev`、`tag:prod`），**且所有服务器 Tag 不放入 `grants.src`（默认零主动出站）**；
+   * 尤其是公网低配 VPS 的 `tag:derp`，零出站彻底切断它成为内网跳板的可能（不影响 `--verify-clients` 鉴权）；开发机和部署机严禁开启 `--accept-routes`。
+3. **开发机最小权限**：后端开发机专门建立**无 `sudo` 权限的 `agentdev` 用户**运行 Antigravity / Codex，仅授予项目目录读写权，编排器强制开启 **Supervised 人工审批模式**。
+4. **严禁直接给开发机 Agent 正式环境的 `docker.sock`**：挂载 `docker.sock` 等价于交出宿主机 root 权限。若确实需要 AI 协助整理生产机 Docker 环境，应由**不跑陌生代码的独立受控运维台**，通过 **Komodo 受限 API** 或 **Tailscale SSH `action: "check"`（强制本人实时二次认证）** 操作，并在大改动前对生产 VM 打 **PVE 3 秒快照**兜底。
+5. **GitHub 受保护 `main` 分支是唯一发布防火墙**：
    * Agent 使用独立 **Fine-Grained PAT**，仅勾选目标个人仓库，只给 `Contents` 和 `Pull requests` 读写权；
    * **严禁授予 `Workflows: Write` 权限**（防止异常 Agent 篡改 `.github/workflows/` 注入恶意部署命令）；
    * `main` 分支开启 Ruleset 保护，禁止直接 push，**必须由本人手动 Merge PR**。
-5. **构建与正式运行分离（零入站端口）**：
+6. **构建与正式运行分离（零入站端口）**：
    * 编译构建在 GitHub 云端一次性 Runner 完成，推送成品镜像至私有 **GHCR**；
-   * 本地正式机仅通过出站 HTTPS 拉取成品镜像执行固定 `docker compose pull && up -d`，并带健康检查与失败自动回滚。
+   * 本地正式机仅通过出站 HTTPS 拉取成品镜像（可通过 **`Komodo v2.4.0+` 的 `auto_update = true`** 纯出站轮询自动上线，或用私有仓库 Self-Hosted Runner 执行带回滚的 `deploy.sh`）。
