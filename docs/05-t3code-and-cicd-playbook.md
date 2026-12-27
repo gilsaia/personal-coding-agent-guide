@@ -63,49 +63,67 @@ t3 pair --tailscale
 > 3. 若想确保 `launchd` 服务进程本身也严格关闭遥测，可在 `~/Library/LaunchAgents/` 下生成的 T3 plist 的 `EnvironmentVariables` 中显式补充 `T3CODE_TELEMETRY_ENABLED=false` 与 `DO_NOT_TRACK=1` 后执行 `t3 service restart`。
 
 ### 4. 安全基线加固（装好后必做）
-* **切换为人工审批模式**：在设置中将默认执行权限从 `Full Access` 切换为 **Supervised**，高危 Shell 命令与敏感修改必须经人工确认。
+* **切换为人工审批模式**：进入 **Settings → Project Defaults → Default permissions**，将默认的 `Full access` 切换为 **`Supervised`**（对应 `settings.json` 中的 `"defaultRuntimeMode": "approval-required"`）。
 * **不登录 T3 Connect 云账号**：保持纯本地/Tailscale 模式，所有会话流量 100% 走你的私有内网。
+* **本地 + 外网双路由（LAN + Tailscale 自动切换）**：
+  * 如果希望在家不用开手机/PC 的 Tailscale 也能直连，可执行 `t3 up --lan --no-connect` 同时开放私有局域网监听（`privateNetworkOnly: true`，仅靠 Pairing Code 认证），并保留 `tailscale serve` 的 `https://*.ts.net` 作为外网备用路由；
+  * **注意**：每次执行 `t3 up` 重写系统服务文件后，检查并确保 `T3CODE_TELEMETRY_ENABLED=false` 与 `DO_NOT_TRACK=1` 仍保留在服务环境变量中（Linux 建议用 systemd drop-in `t3code.service.d/10-overrides.conf` 持久化，升级或重跑 `t3 up` 也不会丢失）。
 
-### 5. 手机官方 App 与 Windows PC 接入
-* **手机端**：在 App Store（iOS 18+）或 Google Play 下载官方 **T3 Code** App → 选择添加环境 → 直接扫描 `t3 up --tailscale` 生成的二维码（确保手机已开启 Tailscale，走前面建好的国内 DERP）。
-  * *打开 App 即可使用完整监控大盘、实时流式反馈、审批与一键 PR；如需锁屏提醒，可额外在开发机或 GitHub Actions 里挂一个脱敏的 Bark / ntfy / 飞书 Webhook 当“门铃”。*
-* **Windows 主力机**：安装 T3 Code Windows 桌面端（Electron）或用浏览器打开 Mac mini 的 `https://<macmini>.<tailnet>.ts.net` 地址，并在宿主机路由里同时保留 `LAN`（家里局域网满速）与 `Tailscale`（外网自动切换）。
+### 5. 手机官方 App 与 Windows PC 多环境合并接入
+* **手机端**：在 App Store（iOS 18+）或 Google Play 下载官方 **T3 Code** App → 进入 **Settings → Connections → Add environment** 逐台配对你的环境（关闭 T3 Connect 时，各客户端本地独立保存环境列表，不会自动云同步）。
+  * 在每个环境的 **Routes → Add route** 中同时加入 **LAN 地址（排第一顺位，在家优先直连）** 和 **Tailscale HTTPS 地址（排第二顺位，出门开 Tailscale 自动走国内私有 DERP）**。
+  * *如需锁屏主动提醒，可额外在开发机或 GitHub Actions 里挂一个脱敏的 Bark / ntfy / 飞书 Webhook 当“门铃”。*
+* **浏览器 / Windows 主力机**：
+  * 不要为不同机器开多个独立标签页，而是只打开一个主页面，在 **Settings → Connections → Add environment** 里把所有环境合并到同一界面侧边栏（注意：若当前页面为 `https://`，Chrome Mixed Content 策略要求添加的远程地址也为 `https://*.ts.net`）。
+  * Windows 桌面端若需自定义前端界面，按 `Alt` → **View → Use Custom Frontend...** 直接挂载修改后的 `apps/web` 本地 Vite 服务或 `dist` 目录即可。
 
 ---
 
 ## 阶段 B：挂接多台后端开发机 & 多 Harness（Antigravity / Codex）
 
-### 1. 后端 Linux 开发机建立无 `sudo` 低权限用户
+### 1. 后端 Linux 开发机建立无 `sudo` 低权限用户（含后台保活与 NAS 挂载规范）
 ```bash
 # 在后端开发机上创建专门跑 Agent 的低权限用户
 sudo useradd -m -s /bin/bash agentdev
 sudo passwd agentdev
 
+# 关键（Linux 必做）：开启 systemd linger，否则退出 SSH 后 agentdev 的 t3 用户级后台服务会被自动杀掉！
+sudo loginctl enable-linger agentdev
+
 # 仅授予指定工作目录权限，绝对不加入 sudo / docker 正式组
-sudo mkdir -p /srv/agent-workspaces
-sudo chown -R agentdev:agentdev /srv/agent-workspaces
+sudo mkdir -p /srv/t3code
+sudo chown -R agentdev:agentdev /srv/t3code
+sudo chmod 700 /srv/t3code
 ```
+
+> **NAS / TrueNAS NFS 挂载避坑**：
+> * 若开发机系统盘偏小、需挂载 NAS（如 TrueNAS NFSv3）存放代码，推荐在 NAS 为 T3 单独新建带 **ZFS Quota 配额上限** 的数据集，UID/GID 与 `agentdev` 对齐并挂到 `/srv/t3code`（`700` 权限，仅放项目代码，并把 T3 的 `addProjectBaseDirectory` 指向 `/srv/t3code/projects`）；
+> * **严禁将 `~/.t3`（SQLite WAL 数据库）放在 NFSv3 (`local_lock=none`) 上**，否则极易锁库或损坏，数据库与 CLI 二进制必须留在本地 SSD（体积通常不足 1 GB）。
 
 ### 2. 在后端开发机安装并登录所需 Harness
 切换到 `agentdev` 用户，安装你日常使用的 CLI 工具并完成登录认证（注意将安装路径写入登录 shell 的 `PATH`，保证非交互 SSH 可直接调用）：
-* **Google Antigravity**：运行 `curl -fsSL https://antigravity.google/cli/install.sh | bash` 安装独立 `agy` CLI（默认落 `~/.local/bin/agy`，桌面 App 不自带该 CLI）并登录，确认 `agy acp --help` 正常；
-* **OpenAI Codex CLI**：安装 `codex` 并完成认证；
+* **Google Antigravity**：运行 `curl -fsSL https://antigravity.google/cli/install.sh | bash` 安装独立 `agy` CLI（默认落 `~/.local/bin/agy`，桌面 App 不自带该 CLI）并运行 `agy acp --login`；
+* **OpenAI Codex CLI**：安装 `codex`（Linux 可用 `npm install -g @openai/codex`）并运行 `codex login --device-auth`（无浏览器设备码认证）；
 * **Claude Code / OpenCode**：按需安装。
 
-### 3. 在 T3 Code 中接入多台后端开发机（两种模式对比）
+### 3. 在 T3 Code 中接入多台后端开发机（两种模式对比与多网卡绑定）
 T3 Code 严格遵守 **Host Ownership（就地执行）**——代码与 Agent 登录态永远留在各自开发机本地，接入有两种方式：
-* **方式 A（推荐，支持手机直连）**：在后端 Linux 开发机上以 `agentdev` 身份直接安装并运行 `t3 service install` + `t3 pair --tailscale`（开发机 Tailscale 启动时挂 `tag:dev` 且**严禁加 `--accept-routes`**）。Windows 桌面端与手机 App 直接在 `Environments` 中同时添加 Mac mini 和 Linux 开发机，手机出门不依赖 Mac mini 转发即可直连开发机。
+* **方式 A（推荐，支持手机直连）**：在后端 Linux 开发机上以 `agentdev` 身份安装并运行 `t3 service install` + `t3 up --lan --no-connect`（开发机 Tailscale 启动时挂 `tag:dev` 且**严禁加 `--accept-routes`**，并用 `sudo tailscale set --operator=agentdev` 授权）。
+  * **多网卡避坑（如开发机同时有存储网段网卡与业务网段网卡）**：默认 `0.0.0.0` 时 `t3 pair` 可能优先选中存储网卡 IP；可在 `~/.config/systemd/user/t3code.service.d/10-overrides.conf` 中写入 `Environment=T3CODE_HOST=<业务LAN_IP>`（同时持久化 `T3CODE_TELEMETRY_ENABLED=false`、`DO_NOT_TRACK=1`），再运行 `tailscale serve --bg http://<业务LAN_IP>:3773` 暴露外网 HTTPS 入口，既隔离存储网卡又保留双路由。
 * **方式 B（仅限桌面端 Remote SSH）**：在 Mac mini / Windows 上**单独生成一把专用 SSH 密钥**（如 `~/.ssh/id_ed25519_agent_hub`，不要复用个人 GitHub 主私钥），在桌面端 `Settings → Connections/Environments → Add environment → SSH` 填入 `agentdev@<linux-dev-tailscale-ip>`；注意 Remote SSH 隧道绑定在当前打开的桌面端进程上。
 * 将本仓库 [`templates/agent-skill/dev-test-pr-sop.md`](../templates/agent-skill/dev-test-pr-sop.md) 放入各项目的 `AGENTS.md` / Skills 目录，统一约束 Antigravity 与 Codex 的开发、自测与汇报格式。
 
-### 4. 同物理机（PVE）多 VM 场景的防火墙隔离（兼容旁路由透明代理）
-如果开发机 VM、正式部署机 VM 与 Tailscale 广播节点运行在同一台 PVE 宿主机的同一网段，必须补上 PVE 防火墙（**若存在旁路由透明代理/定制 DNS，切忌修改开发机 DNS 或一刀切 `DROP` 整个私网段**）：
+### 4. 同物理机（PVE）多 VM 场景的防火墙隔离（兼容旁路由透明代理与 SR-IOV VF）
+如果开发机 VM、正式部署机 VM 与 Tailscale 广播节点运行在同一台 PVE 宿主机的同一网段，必须补上网络隔离（**若存在旁路由透明代理/定制 DNS，切忌修改开发机 DNS 或一刀切 `DROP` 整个私网段**）：
 1. **PVE 宿主机防火墙（先加放行再开总开关防锁死）**：
    * 规则 1（置顶）：`in / DROP / 源 <开发机IP>`
    * 规则 2（保底）：`in / ACCEPT / 源 <家庭管理网段> / tcp / 8006,22`
    * 再在 **数据中心 → 防火墙 → 选项** 中启用防火墙总开关。
-2. **正式部署机 VM**：网卡勾选防火墙，保持输入/输出策略 `ACCEPT`（零副作用），添加置顶规则 **`in / DROP / 源 <开发机IP>`**；同时在大改动前为生产 VM 打 **PVE 3 秒快照** 并配置定时备份。
-3. **开发机 VM（可选加厚）**：网卡勾选防火墙，添加精准 `out / DROP` 目标 `<部署机IP>`、`<PVE宿主机IP>`、`<主路由管理口IP>`，**完全放过旁路由透明代理与 DNS**。
+2. **正式部署机 VM**：
+   * **使用 virtio 虚拟网卡时**：所有业务/存储虚拟网卡（如 `net0`、`net1`）都需在 VM **硬件** 页逐一勾选防火墙，保持输入/输出策略 `ACCEPT`（零副作用），添加置顶规则 **`in / DROP / 源 <开发机IP>`**；
+   * **使用 SR-IOV VF（PCIe 网卡直通）时**：VF 流量绕过 PVE `vmbr0`，无法在 PVE VM 硬件页加防火墙，需直接在正式机 Linux 内核的 **`INPUT`** 链和 Docker 官方 **`DOCKER-USER`** 链（重要：Docker 映射端口会绕过普通 `INPUT` 链！）拦截 `<开发机IP>` 并用 `netfilter-persistent` 持久化；
+   * **大改动前必做**：在 PVE 中为正式部署机 VM 打 **3 秒快照**并配置定时自动备份。
+3. **开发机 VM（可选加厚）**：若使用 virtio 网卡，可添加精准 `out / DROP` 目标 `<部署机IP>`、`<PVE宿主机IP>`、`<主路由管理口IP>`，**完全放过旁路由透明代理与 DNS**。
 
 ---
 

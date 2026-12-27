@@ -19,7 +19,7 @@
   "grants": [
     {
       // 仅本人操作端（不打 Tag，匹配 autogroup:member）可主动访问各服务器与内网子网；
-      // 服务器 Tag 不放入 src，默认零主动出站（Tailscale 有状态防火墙会自动放行回包）
+      // 服务器 Tag 不放入 src（除下方仅放行 DERP/STUN 鉴权外），默认零主动出站
       "src": ["autogroup:member"],
       "dst": [
         "autogroup:self",
@@ -31,15 +31,30 @@
         "10.0.0.0/16"
       ],
       "ip": ["*"]
+    },
+    {
+      // 关键避坑：开启 derper --verify-clients=true 时，必须让带 Tag 节点出现在 tag:derp 的 netmap 中，
+      // 否则带 Tag 节点连私有 DERP 会被拒（derp.Recv: EOF）；
+      // 此规则仅放行节点 -> tag:derp 的 DERP/STUN 端口，tag:derp 依然不在 src 中（保持零出站权限）
+      "src": ["tag:dev", "tag:prod", "tag:subnet", "tag:mac-hub"],
+      "dst": ["tag:derp"],
+      "ip":  ["tcp:28443", "udp:3478"]
     }
   ],
 
   "ssh": [
     {
-      // 对生产机/开发机启用 Tailscale SSH check 模式（强制本人实时二次认证，防止后台静默登录）
+      // 开发机与个人设备：本人设备免弹窗直连
+      "action": "accept",
+      "src":    ["autogroup:member"],
+      "dst":    ["autogroup:self", "tag:dev"],
+      "users":  ["autogroup:nonroot", "root"]
+    },
+    {
+      // 生产部署机：强制本人实时二次认证（check 模式，防止后台静默登录）
       "action": "check",
       "src":    ["autogroup:member"],
-      "dst":    ["autogroup:self", "tag:dev", "tag:prod"],
+      "dst":    ["tag:prod"],
       "users":  ["autogroup:nonroot", "root"]
     }
   ],

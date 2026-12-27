@@ -145,10 +145,18 @@ docker compose logs -f
   "grants": [
     {
       // 仅你本人的个人操作设备（不打 Tag）可访问所有主机与内网子网；
-      // 服务器 Tag 均不放入 src，默认零主动出站（Tailscale 有状态防火墙会自动放行回包）
+      // 服务器 Tag 不放入 src（除下方仅放行 DERP/STUN 鉴权外），默认零主动出站
       "src": ["autogroup:member"],
       "dst": ["autogroup:self", "tag:dev", "tag:prod", "tag:subnet", "tag:derp", "10.0.0.0/16"],
       "ip": ["*"]
+    },
+    {
+      // 关键避坑：开启 --verify-clients=true 时，必须让带 Tag 节点对 tag:derp 可见，
+      // 否则带 Tag 节点连私有 DERP 会报 `derp.Recv(derp-901): EOF` 被拒绝；
+      // 仅放行 DERP/STUN 端口，tag:derp 依然不在 src 中（保持零出站）
+      "src": ["tag:dev", "tag:prod", "tag:subnet"],
+      "dst": ["tag:derp"],
+      "ip":  ["tcp:28443", "udp:3478"]
     }
   ],
   "derpMap": {
